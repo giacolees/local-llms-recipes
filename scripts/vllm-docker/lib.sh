@@ -63,6 +63,12 @@ load_config() {
     # ---- 2. shared hardware layout (GPU devices, counts, NUMA) ----
     # shellcheck disable=SC1090
     source "${PROFILE_DIR}/config.env"
+    # A batch scheduler may grant only some of the profile's GPUs.
+    if [[ -n "${GPU_DEVICES:-}" ]]; then
+        CUDA_VISIBLE_DEVICES="$GPU_DEVICES"
+        IFS=',' read -r -a GPU_ARR <<< "$GPU_DEVICES"
+        GPU_COUNT="${#GPU_ARR[@]}"
+    fi
 
     # ---- 3. docker/recipe-level profile settings ----
     if [[ -f "${PROFILE_DIR}/vllm-docker.env" ]]; then
@@ -136,7 +142,7 @@ load_config() {
         if awk "BEGIN{exit !(${per_gpu} * ${GPU_MEM_UTIL} > 0.95)}"; then
             vllm_die "${per_gpu} replicas/GPU × GPU_MEM_UTIL=${GPU_MEM_UTIL} exceeds 0.95 of VRAM — lower REPLICAS or GPU_MEM_UTIL"
         fi
-    else
+    elif ((REPLICAS * TP > GPU_COUNT)); then
         if awk "BEGIN{exit !(${REPLICAS} * ${GPU_MEM_UTIL} > 0.95)}"; then
             vllm_die "${REPLICAS} TP=${TP} replicas × GPU_MEM_UTIL=${GPU_MEM_UTIL} exceeds 0.95 of per-GPU VRAM"
         fi
@@ -164,10 +170,14 @@ run_docker() {
     "${DOCKER[@]}" "$@"
 }
 
-# Physical GPU for replica i (round-robin pinning). Empty string = all GPUs (TP>1).
+# Physical GPUs for replica i: round-robin for TP=1, a disjoint slice for TP>1 when
+# all replicas fit side by side, otherwise the whole visible set.
 replica_gpu() {
     local i="$1"
-    if ((TP > 1)); then
+    if ((TP > 1 && REPLICAS > 1 && REPLICAS * TP <= GPU_COUNT)); then
+        local IFS=','
+        echo "${GPU_ARR[*]:$((i * TP)):TP}"
+    elif ((TP > 1)); then
         echo "${CUDA_VISIBLE_DEVICES}"
     else
         echo "${GPU_ARR[$((i % GPU_COUNT))]}"
