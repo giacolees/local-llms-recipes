@@ -40,6 +40,7 @@ not measured performance. Each model README links to its full configuration.
 | [qwen3.5-35b-a3b](recipes/qwen3.5-35b-a3b/README.md) | Qwen/Qwen3.5-35B-A3B-FP8 | 1 | 2 |
 | [Qwen3.6-27B](recipes/Qwen3.6-27B/README.md) | Qwen/Qwen3.6-27B | 1 | 2 |
 | [qwen3.6-35b-a3b](recipes/qwen3.6-35b-a3b/README.md) | Qwen/Qwen3.6-35B-A3B | 1 | 2 |
+| [qwen4-35b-a3b](recipes/qwen4-35b-a3b/README.md) | Avesed/Qwen4-35B-A3B-INT4-W4A16 or Qwen/Qwen4-35B-A3B-FP8 | one per GPU or GPU pair | 1 or 2 |
 | [Qwen3.8-27B-Cluster](recipes/Qwen3.8-27B-Cluster/README.md) | Qwen/Qwen3.8-27B | 1 across two nodes | 2 × PP=2 |
 | [DS4-flash](recipes/DS4-flash/README.md) | Set compatible VLLM_MODEL; original GGUF retained | — | profile |
 | [Laguna-S2.1](recipes/Laguna-S2.1/README.md) | Set compatible VLLM_MODEL; original GGUF retained | — | profile |

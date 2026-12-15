@@ -5,6 +5,7 @@ from pathlib import Path
 import shlex
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -65,10 +66,166 @@ class Recipes(unittest.TestCase):
         self.assertEqual(args[args.index('--model')+1], 'custom/checkpoint')
         self.assertEqual(args[args.index('--gpu-memory-utilization')+1], '0.6')
 
+    def test_disjoint_slices_and_granted_gpus(self):
+        def gpus(**env):
+            result = invoke('recipes/qwen4-35b-a3b/run.sh', DRY_RUN='1', LLM_RUNTIME='docker',
+                            LLM_HW_PROFILE='4xa100', **env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            commands = [shlex.split(line) for line in result.stdout.splitlines()]
+            return [cmd[cmd.index('--gpus')+1].strip('"').removeprefix('device=') for cmd in commands]
+        self.assertEqual(gpus(), ['0', '1', '2', '3'])
+        for variant in ('int4', 'fp8'):  # chat needs the repository's own encoder
+            result = invoke('recipes/qwen4-35b-a3b/serve.sh', DRY_RUN='1', LLM_HW_PROFILE='4xa100',
+                            VLLM_IMAGE='x', VARIANT=variant)
+            self.assertIn('--trust-remote-code', result.stdout)
+        self.assertEqual(gpus(VARIANT='fp8'), ['0,1', '2,3'])
+        self.assertEqual(gpus(GPU_DEVICES='1,3'), ['1', '3'])
+        self.assertEqual(gpus(GPU_DEVICES='1,3', VARIANT='fp8'), ['1,3'])
+
+    def test_qwen4_command(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            temp = Path(tmp)
+            for name, body in (('qsub', 'echo "$@" >> "$TRACE"; echo 42.pbs'),
+                               ('qstat', # Like the real one: an empty job ID lists every job.
+                                '[ -n "$2" ] || { echo "job_state = R"; exit; }; [ -e "$STATE" ] && cat "$STATE"')):
+                (temp / name).write_text(f'#!/bin/sh\n{body}\n')
+                (temp / name).chmod(0o755)
+            (temp / 'sif').touch()
+            env = dict(os.environ, PATH=f'{temp}:{os.environ["PATH"]}', TRACE=str(temp / 'trace'),
+                       STATE=str(temp / 'state'), Q4_HOME=str(temp / 'home'), Q4_SIF=str(temp / 'sif'),
+                       Q4_NO_WAIT='1')
+
+            def run(args):
+                return subprocess.run(['bash', '-c', f'source recipes/qwen4-35b-a3b/qwen4.sh; qwen4 {args}'],
+                                      cwd=ROOT, env=env, text=True, capture_output=True)
+            for args, want in (('up', ('int4', 4)), ('up 2', ('int4', 2)), ('up fp8 2', ('fp8', 2)),
+                               ('up 1 int4', ('int4', 1))):
+                result = run(args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                last = (temp / 'trace').read_text().splitlines()[-1]
+                self.assertIn(f'Q4_VARIANT={want[0]},Q4_GPUS={want[1]},', last)
+                self.assertIn(f':ngpus={want[1]},', last)
+            submitted = (temp / 'trace').read_text()
+            for args in ('up fp8 1', 'up fp8 3', 'up 5', 'up 0', 'up int8'):
+                self.assertNotEqual(run(args).returncode, 0, args)
+            (temp / 'state').write_text('    job_state = Q\n')
+            self.assertIn('already submitted', run('up').stderr)
+            self.assertEqual((temp / 'trace').read_text(), submitted)
+            self.assertEqual((temp / 'home/api_key').stat().st_mode & 0o777, 0o600)
+
+    def test_pi_config_preserves_other_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            models = Path(tmp) / 'models.json'
+            def run():
+                return invoke('recipes/qwen4-35b-a3b/pi_config.py',
+                              'http://node:1/v1', '/keys/api key', PI_CODING_AGENT_DIR=tmp)
+            models.write_text('{"providers": {"other": {"baseUrl": "x"}}, "keep": 1}')
+            self.assertEqual(run().returncode, 0)
+            config = json.loads(models.read_text())
+            self.assertEqual((config['keep'], config['providers']['other']), (1, {'baseUrl': 'x'}))
+            self.assertEqual(config['providers']['qwen4']['baseUrl'], 'http://node:1/v1')
+            self.assertEqual(config['providers']['qwen4']['apiKey'], "!cat '/keys/api key'")
+            models.write_text('{ broken')
+            self.assertNotEqual(run().returncode, 0)
+            self.assertEqual(models.read_text(), '{ broken')
+
+    def test_pick_gpus(self):
+        def pick(wanted, assigned, used, total=4, cvd='', mine=''):
+            script = f"""source recipes/qwen4-35b-a3b/pick_gpus.sh
+pbsnodes() {{ printf '  resources_available.ngpus = {total}\\n  resources_assigned.ngpus = {assigned}\\n'; }}
+nvidia-smi() {{ printf '%s\\n' {' '.join(f"'{i}, {m}'" for i, m in enumerate(used))}; }}
+pick_gpus {wanted} {mine}"""
+            result = subprocess.run(['bash', '-c', script], cwd=ROOT, text=True, capture_output=True,
+                                    env=dict(os.environ, CUDA_VISIBLE_DEVICES=cvd))
+            return result.stdout.strip() if result.returncode == 0 else None
+        self.assertEqual(pick(4, 4, [0, 0, 0, 0]), '0,1,2,3')
+        self.assertEqual(pick(2, 2, [0, 0, 0, 0]), '0,1')          # alone on the node
+        self.assertEqual(pick(2, 4, [30000, 0, 30000, 0]), '1,3')  # the other job is busy
+        self.assertEqual(pick(1, 2, [30000, 0, 0, 0]), '1')
+        self.assertIsNone(pick(2, 4, [0, 0, 0, 0]))                # the other job is idle
+        self.assertIsNone(pick(4, 4, [0, 900, 0, 0]))              # an intruder
+        self.assertIsNone(pick(2, 0, [0, 0, 0, 0]))
+        self.assertEqual(pick(2, 4, [0, 0, 0, 0], cvd='2,3'), '2,3')
+        self.assertIsNone(pick(2, 4, [0, 0, 0, 0], cvd='2'))
+        # Started by hand: inside a 4-GPU session, then outside PBS.
+        self.assertEqual(pick(2, 4, [0, 0, 0, 0], mine=4), '0,1')
+        self.assertIsNone(pick(4, 4, [0, 0, 0, 0], mine=2))
+        self.assertEqual(pick(2, 2, [30000, 0, 30000, 0], mine=0), '1,3')
+        self.assertIsNone(pick(1, 4, [0, 0, 0, 0], mine=0))        # idle, but someone's
+        self.assertIsNone(pick(1, 4, [0, 0, 0, 0], mine=0, cvd='0'))
+
+    def test_up_here_lifecycle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            temp = Path(tmp)
+            stubs = {
+                'pbsnodes': 'echo "resources_available.ngpus = 4"; echo "resources_assigned.ngpus = $ASSIGNED"',
+                'nvidia-smi': 'printf "0, 0\\n1, 0\\n2, 0\\n3, 0\\n"',
+                'qstat': 'echo "Resource_List.ngpus = 2"',
+                'pi': 'echo "PI $*"',
+                'qsub': 'echo UNEXPECTED; exit 1'}
+            for name, body in stubs.items():
+                (temp / name).write_text(f'#!/bin/sh\n{body}\n')
+            # Stands in for vLLM and the proxy: serves /health on the requested port.
+            (temp / 'apptainer').write_text('''#!/usr/bin/env python3
+import http.server, sys
+a = sys.argv
+port = int(a[a.index('/recipe/proxy.py') + 1] if '/recipe/proxy.py' in a else a[len(a) - a[::-1].index('--port')])
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self): self.send_response(200); self.end_headers()
+    def log_message(self, *x): pass
+http.server.HTTPServer(('', port), H).serve_forever()
+''')
+            for stub in temp.iterdir():
+                stub.chmod(0o755)
+            (temp / 'sif').touch()
+            env = dict(os.environ, PATH=f'{temp}:{os.environ["PATH"]}', Q4_HOME=str(temp / 'home'),
+                       Q4_SIF=str(temp / 'sif'), HF_HOME=str(temp / 'hf'), ASSIGNED='2',
+                       PI_CODING_AGENT_DIR=str(temp / 'agent'))
+            env.pop('CUDA_VISIBLE_DEVICES', None)
+            env.pop('PBS_JOBID', None)
+            def run(args, **extra):
+                return subprocess.run(['bash', '-c', f'source recipes/qwen4-35b-a3b/qwen4.sh; qwen4 {args}'],
+                                      cwd=ROOT, env=dict(env, **extra), text=True, capture_output=True, timeout=60)
+            refused = run('up --here 2', ASSIGNED='4')
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn('assigned 4 of the 4 GPUs to other jobs', refused.stderr)
+            started = run('up --here 2', ASSIGNED='4', PBS_JOBID='9.pbs')
+            self.assertNotEqual(started.returncode, 0)  # 4 idle, 2 of them another job's
+            started = run('pi --here 2 --thinking low', ASSIGNED='2', PBS_JOBID='9.pbs', CUDA_VISIBLE_DEVICES='1,2')
+            try:
+                self.assertEqual(started.returncode, 0, started.stderr)
+                self.assertIn('Ready:', started.stdout)
+                self.assertIn('PI --model qwen4/qwen4-35b-a3b --thinking low\n', started.stdout)
+                job = (temp / 'home/current').read_text().strip()
+                pid = int((temp / 'home/run' / job / 'pid').read_text())
+                self.assertNotEqual(os.getpgid(pid), os.getpgid(0))  # Ctrl-C must not reach it
+                again = run('pi --here')
+                self.assertIn('already running', again.stdout)
+                self.assertIn('PI --model', again.stdout)
+                self.assertIn('already submitted', run('up --here 2').stderr)
+                self.assertIn('already submitted', run('bench --here').stderr)
+                for flag in ('', ' --here'):
+                    self.assertIn('Ready:', run('status' + flag).stdout)
+                    self.assertIn('OPENAI_BASE_URL=http://', run('env' + flag).stdout)
+                # A PBS server becomes the latest one; --here still finds this node's.
+                (temp / 'home/current').write_text('7.pbs\n')
+                self.assertNotIn('Ready:', run('status').stdout)
+                self.assertIn('Ready:', run('status --here').stdout)
+            finally:
+                stopped = run('stop --here')
+            self.assertIn('Stopping', stopped.stdout)
+            for _ in range(40):
+                if run('status --here').returncode:
+                    break
+                time.sleep(0.25)
+            self.assertIn('Not running', run('status --here').stdout)
+            left = subprocess.run(['pgrep', '-f', str(temp / 'apptainer')], text=True, capture_output=True)
+            self.assertEqual(left.stdout, '', 'servers left behind')
+
     def test_alias_and_discovery(self):
         command = 'source scripts/vllm-docker/lib.sh; recipe_keys'
         keys = subprocess.check_output(['bash', '-c', command], cwd=ROOT, text=True).splitlines()
-        self.assertEqual(len(keys), 10)
+        self.assertEqual(len(keys), 11)
         self.assertIn('Qwen3.6-27B', keys)
         result = invoke('vllm-docker/run-model.sh', 'qwen3.6-27b', '1', DRY_RUN='1', LLM_HW_PROFILE='2xa6000')
         self.assertEqual(result.returncode, 0, result.stderr)
