@@ -14,6 +14,14 @@ pick_gpus() {
         return
     fi
     ((mine == 0 || wanted <= mine)) || { echo "this PBS job has $mine GPU(s), not $wanted" >&2; return 1; }
+    if ((mine == 0)); then
+        # Outside PBS (qwen4 up --here): ignore what PBS has assigned; take GPUs nothing is using.
+        idle="$(nvidia-smi --query-gpu=index,memory.used --format=csv,noheader,nounits | awk -F', ' '$2 < 100 {print $1}')"
+        count="$(grep -c . <<<"$idle")"
+        ((count >= wanted)) || { echo "only $count idle GPU(s) here: something is already using the others" >&2; return 1; }
+        head -n "$wanted" <<<"$idle" | paste -sd,
+        return
+    fi
     node="$(pbsnodes "$(hostname -s)")" || { echo "cannot query PBS for this node" >&2; return 1; }
     total="$(awk '$1=="resources_available.ngpus"{print $3}' <<<"$node")"
     assigned="$(awk '$1=="resources_assigned.ngpus"{print $3}' <<<"$node")"

@@ -20,7 +20,7 @@ Usage:
   qwen4 bench                  submit the 4-GPU benchmark job
 Add --here to any command to mean this node instead of a PBS job:
   qwen4 up --here [int4|fp8] [gpus]     uses your PBS session's GPUs if you are in one,
-                                          else GPUs that PBS has not assigned
+                                          else any idle GPUs (ignores PBS assignments)
   qwen4 pi --here [int4|fp8] [gpus] [pi options]   starts the server first if needed
   qwen4 status|env|logs|stop|bench --here
 Settings: Q4_QUEUE (gpu), Q4_WALLTIME (24:00:00), MTP_TOKENS (speculative tokens),
@@ -108,6 +108,7 @@ U
     }
     command="${1:-}"; [[ $# -eq 0 ]] || shift
     case "$command" in
+    -h|--help|help) usage; exit 0 ;;
     up)
         variant=int4 gpus=4
         for arg in "$@"; do
