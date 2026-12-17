@@ -39,8 +39,8 @@ job therefore stops if it cannot tell them from another job's idle ones;
 `--here` works with every command and means the server on the current node, which can run
 next to a PBS one. Without it, commands refer to the latest server still in use.
 `qwen4 up --here` starts the server on the current node. In an interactive PBS session (`submit`)
-it uses that session's GPUs and ends with it. Outside PBS it takes only GPUs that PBS has
-not assigned, has no time limit, and PBS does not know about it, so prefer a session.
+it uses that session's GPUs and ends with it. Outside PBS it takes any idle GPUs, even ones PBS has
+assigned to a job, has no time limit, and PBS does not know about it, so prefer a session.
 Stop it from the same node.
 
 `Q4_QUEUE`, `Q4_WALLTIME` and `MTP_TOKENS` (speculative tokens per step) can be set in
