@@ -9,7 +9,10 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SINGLES = [p for p in (ROOT / 'recipes').iterdir() if p.name != 'Qwen3.8-27B-Cluster']
+# The vLLM runtime matrix only applies to recipes with a serve.sh entrypoint.
+# GGUF recipes such as nemo-chonk have their own job.sh/command lifecycle.
+SINGLES = [p for p in (ROOT / 'recipes').iterdir()
+           if p.name != 'Qwen3.8-27B-Cluster' and (p / 'serve.sh').is_file()]
 
 
 def invoke(script, *args, **env):
