@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # The vLLM runtime matrix only applies to recipes with a serve.sh entrypoint.
 # GGUF recipes such as nemo-chonk have their own job.sh/command lifecycle.
 SINGLES = [p for p in (ROOT / 'recipes').iterdir()
-           if p.name != 'Qwen3.8-27B-Cluster' and (p / 'serve.sh').is_file()]
+           if not (p / 'cluster_up.sh').is_file() and (p / 'serve.sh').is_file()]
 
 
 def invoke(script, *args, **env):
@@ -154,8 +154,10 @@ pick_gpus {wanted} {mine}"""
         self.assertEqual(pick(2, 4, [0, 0, 0, 0], mine=4), '0,1')
         self.assertIsNone(pick(4, 4, [0, 0, 0, 0], mine=2))
         self.assertEqual(pick(2, 2, [30000, 0, 30000, 0], mine=0), '1,3')
-        self.assertIsNone(pick(1, 4, [0, 0, 0, 0], mine=0))        # idle, but someone's
-        self.assertIsNone(pick(1, 4, [0, 0, 0, 0], mine=0, cvd='0'))
+        # Outside PBS (mine=0) ignores PBS assignments and takes any idle GPUs.
+        self.assertEqual(pick(1, 4, [0, 0, 0, 0], mine=0), '0')
+        self.assertEqual(pick(1, 4, [0, 0, 0, 0], mine=0, cvd='0'), '0')
+        self.assertIsNone(pick(2, 4, [30000, 30000, 30000, 0], mine=0))
 
     def test_up_here_lifecycle(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -189,11 +191,9 @@ http.server.HTTPServer(('', port), H).serve_forever()
             def run(args, **extra):
                 return subprocess.run(['bash', '-c', f'source recipes/qwen4-35b-a3b/qwen4.sh; qwen4 {args}'],
                                       cwd=ROOT, env=dict(env, **extra), text=True, capture_output=True, timeout=60)
-            refused = run('up --here 2', ASSIGNED='4')
-            self.assertNotEqual(refused.returncode, 0)
-            self.assertIn('assigned 4 of the 4 GPUs to other jobs', refused.stderr)
-            started = run('up --here 2', ASSIGNED='4', PBS_JOBID='9.pbs')
-            self.assertNotEqual(started.returncode, 0)  # 4 idle, 2 of them another job's
+            # Inside a PBS session, another job's idle GPUs still block ambiguous selection.
+            refused = run('up --here 2', ASSIGNED='4', PBS_JOBID='9.pbs')
+            self.assertNotEqual(refused.returncode, 0)  # 4 idle, 2 of them another job's
             started = run('pi --here 2 --thinking low', ASSIGNED='2', PBS_JOBID='9.pbs', CUDA_VISIBLE_DEVICES='1,2')
             try:
                 self.assertEqual(started.returncode, 0, started.stderr)

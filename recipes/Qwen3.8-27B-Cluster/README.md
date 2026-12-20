@@ -71,5 +71,3 @@ Benchmarks resolve the head address, served model name and TP/PP from the same
 profile and save results under `benchmarks/results/4xa6000/Qwen3.8-27B-Cluster/`.
 Record the actual weights revision and image digest used on both nodes. No GPU
 measurements are included. See the root README for shared benchmark controls.
-
-The old root `Qwen3.8-27B-Cluster/*.sh` paths forward to this directory.

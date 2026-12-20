@@ -6,12 +6,12 @@
 #
 # Configuration precedence (highest first):
 #   1. Variables already exported in the environment
-#   2. profiles/<LLM_HW_PROFILE>/qwen3.8-27b-cluster.env  (topology + serve)
-#   3. profiles/<LLM_HW_PROFILE>/config.env              (shared GPU layout)
+#   2. recipes/Qwen3.8-27B-Cluster/profiles/<LLM_HW_PROFILE>.env  (topology + serve)
+#   3. profiles/<LLM_HW_PROFILE>/config.env                       (shared GPU layout)
 #   4. Defaults in this file (an A6000 2-node × 2-GPU layout)
 #
 # Activate a profile first, e.g.:
-#   source ../switch-profile.sh 4xa6000
+#   source ../../switch-profile.sh 4xa6000
 # =============================================================================
 
 CLUSTER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
