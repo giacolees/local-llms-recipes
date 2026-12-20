@@ -11,9 +11,7 @@ recipes/<model>/
   profiles/<hardware>.vllm.env # model-specific hardware overrides
   serve.sh                    # one foreground vLLM endpoint
   run.sh / status.sh / stop.sh # detached replicas, for imported vLLM recipes
-recipes/Qwen3.8-27B-Cluster/
-  profiles/4xa6000.env         # model + Ray topology + node configuration
-  cluster_up.sh / serve.sh / provision_node.sh / status.sh / stop.sh
+  cluster_up.sh / provision_node.sh # multi-node Ray helpers (cluster recipes)
 profiles/<hardware>/          # shared GPU layout and runtime/cache/network config
 scripts/                      # shared launch, image conversion and test tools
 benchmarks/                   # client runner, raw records and aggregate CSV
@@ -41,6 +39,7 @@ not measured performance. Each model README links to its full configuration.
 | [Qwen3.6-27B](recipes/Qwen3.6-27B/README.md) | Qwen/Qwen3.6-27B | 1 | 2 |
 | [qwen3.6-35b-a3b](recipes/qwen3.6-35b-a3b/README.md) | Qwen/Qwen3.6-35B-A3B | 1 | 2 |
 | [qwen4-35b-a3b](recipes/qwen4-35b-a3b/README.md) | Avesed/Qwen4-35B-A3B-INT4-W4A16 or Qwen/Qwen4-35B-A3B-FP8 | one per GPU or GPU pair | 1 or 2 |
+| [nemo-chonk-nano-95b-a7b-gguf](recipes/nemo-chonk-nano-95b-a7b-gguf/README.md) | AtomicChat/NemoChonk-Nano-95B-A7B-GGUF (llama.cpp) | 1 | 1–4 GPUs (layer split) |
 | [Qwen3.8-27B-Cluster](recipes/Qwen3.8-27B-Cluster/README.md) | Qwen/Qwen3.8-27B | 1 across two nodes | 2 × PP=2 |
 | [DS4-flash](recipes/DS4-flash/README.md) | Set compatible VLLM_MODEL; original GGUF retained | — | profile |
 | [Laguna-S2.1](recipes/Laguna-S2.1/README.md) | Set compatible VLLM_MODEL; original GGUF retained | — | profile |
@@ -156,11 +155,11 @@ merged into `recipes/Qwen3.6-27B/`; the old key `qwen3.6-27b` is an alias.
 Model-specific `4xa6000` overrides and the cluster topology moved beside their
 models. Shared hardware and runtime settings remain under `profiles/`.
 
-Old `vllm-docker/*.sh`, its test entry points, and
-`Qwen3.8-27B-Cluster/*.sh` forward to the new locations. Stop existing replicas
-before switching to the migrated launchers, since canonical model keys also
-identify managed containers. Original `run-*.sh` llama.cpp launchers and SIF
-build helpers are retained; set `GGUF_MODELS_DIR` for local weights.
+Old `vllm-docker/*.sh` and its test entry points forward to the new locations.
+Stop existing replicas before switching to the migrated launchers, since
+canonical model keys also identify managed containers. Original `run-*.sh`
+llama.cpp launchers and SIF build helpers are retained; set `GGUF_MODELS_DIR`
+for local weights.
 
 ```bash
 python3 -m unittest discover -s tests -v

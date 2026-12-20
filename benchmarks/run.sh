@@ -10,7 +10,7 @@ RECIPE_DIR="$ROOT/recipes/$RECIPE"
 [[ -d "$RECIPE_DIR" ]] || { echo 'Unknown recipe' >&2; exit 2; }
 RUNTIME="${LLM_RUNTIME:-docker}"
 case "$RUNTIME" in docker|singularity|apptainer) ;; *) echo "Unknown runtime" >&2; exit 2;; esac
-if [[ "$RECIPE" == Qwen3.8-27B-Cluster ]]; then
+if [[ -f "$RECIPE_DIR/cluster_up.sh" ]]; then
     source "$RECIPE_DIR/lib.sh"
     VLLM_MODEL="${VLLM_MODEL:-$MODEL_REPO}"
     VLLM_IMAGE="${VLLM_IMAGE:-$IMAGE}"
